@@ -1107,10 +1107,25 @@
     const entries = Array.isArray(raw) ? raw : (raw?.items ?? raw?.characterIds);
     const wishId = (entry) => entry?.characterId ?? entry?.character?.id ?? entry;
     const wishlist = Array.isArray(entries) && entries.every((e) => /^(\d+)$/.test(String(wishId(e)))) ? new Set(entries.map((e) => String(wishId(e)))) : null;
-    const rarity = script.params[0];
-    const picker = rarityMax(rarity, s.values.maxRarity);
-    const limit = picker.querySelector("input");
-    const search = h("input", { type: "search", placeholder: "Chercher un album…", "aria-label": "Chercher un album" });
+    const values = {
+      ...s.values,
+      missingRarities: s.values.missingRarities ?? K.RARITIES_ASC.filter((r) => K.atMost(r, s.values.maxRarity ?? "M")),
+    };
+    const search = h("input", { type: "search", placeholder: "Chercher un album…", "aria-label": "Chercher un album", value: s.albumSearch ?? "" });
+    const filters = h(
+      "form",
+      { class: "album-filters field", onSubmit: (event) => event.preventDefault() },
+      search,
+      script.params.map((p) => field(p, values[p.key])),
+    );
+    const byName = (a, b) => a.name.localeCompare(b.name, "fr");
+    const byMissing = (a, b) => a.missing.length - b.missing.length || byName(a, b);
+    const comparators = {
+      difficulty: (a, b) => a.difficulty - b.difficulty || byMissing(a, b),
+      missing: byMissing,
+      progress: (a, b) => a.missing.length / a.total - b.missing.length / b.total || byMissing(a, b),
+      name: byName,
+    };
     const count = h("p", { class: "album-count", role: "status" });
     const list = h("div", { class: "album-list" });
     const cooldown = h("span", { class: "album-cooldown", role: "timer" });
@@ -1131,9 +1146,14 @@
     };
     const refresh = () => {
       const query = search.value.trim().toLocaleLowerCase("fr");
-      const albums = s.preview.albums.filter(
-        (a) => a.name.toLocaleLowerCase("fr").includes(query) && (limit.value === "M" || a.missing.every((c) => K.RARITIES.includes(c.rarity) && K.rank(c.rarity) >= K.rank(limit.value))),
-      );
+      const rarities = new Set(values.missingRarities);
+      const albums = s.preview.albums
+        .filter((a) =>
+          a.name.toLocaleLowerCase("fr").includes(query) &&
+          (values.albumStatus === "all" || a.claimed === (values.albumStatus === "claimed")) &&
+          a.missing.every((c) => rarities.has(c.rarity)),
+        )
+        .sort(comparators[values.albumSort] ?? comparators.difficulty);
       count.textContent = albums.length ? albums.length + " album(s) à remplir" : "Aucun album avec ces filtres.";
       list.replaceChildren(
         ...albums.map((a) => {
@@ -1211,6 +1231,7 @@
                 maxMissing ? h("span", { class: "album-max-rarity", style: "--rc:" + K.COLORS[maxMissing], title: "Rareté maximale manquante : " + K.LABELS[maxMissing] }, maxMissing) : null),
               h("progress", { value: owned, max: a.total, "aria-label": "Cartes possédées" }),
               h("span", { class: "album-owned" }, owned + " / " + a.total),
+              a.claimed ? h("small", { class: "album-reward" }, "Récompense déjà obtenue") : null,
             ),
             cards,
           );
@@ -1232,17 +1253,25 @@
         }),
       );
     };
-    search.addEventListener("input", refresh);
-    limit.addEventListener("change", () => {
-      s.values.maxRarity = limit.value;
-      saveValues(script, s.values);
+    search.addEventListener("input", () => {
+      s.albumSearch = search.value;
       refresh();
+    });
+    let updateFrame;
+    filters.addEventListener("change", (event) => {
+      if (event.target === search) return;
+      Object.assign(values, readForm(script, filters));
+      Object.assign(s.values, values);
+      cancelAnimationFrame(updateFrame);
+      updateFrame = requestAnimationFrame(() => {
+        saveValues(script, s.values);
+        refresh();
+      });
     });
     refresh();
     queueMicrotask(updateCooldown);
     return {
-      body: h("div", { class: "bd" }, cooldownBar, h("div", { class: "album-filters field" }, search,
-        h("span", {}, "Rareté maximale des cartes manquantes"), picker), count, list),
+      body: h("div", { class: "bd" }, cooldownBar, filters, count, list),
       footer: [
         h("button", { type: "button", class: "btn", onClick: () => startPreview(script, s) }, "Actualiser"),
         h("button", { type: "button", class: "btn primary", onClick: backOf(script, s).run }, "Retour au menu"),

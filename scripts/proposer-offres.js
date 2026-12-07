@@ -107,21 +107,21 @@
       return (p.giveOrder === "commonest" ? -byRarity : byRarity) || a.card.name.localeCompare(b.card.name, "fr");
     });
 
-    const missing = [...catalog.values()].filter((c) => !(owned.get(c.id)?.qty > 0));
+    const rarityOrder = p.wantOrder === "closest" ? -1 : 1;
+    const missing = [...catalog.values()]
+      .filter((c) => !(owned.get(c.id)?.qty > 0))
+      .sort((a, b) => rarityOrder * (rank(a.rarity) - rank(b.rarity)) || a.name.localeCompare(b.name, "fr"));
     const result = [];
     for (const { card: give, n } of candidates) {
       if (result.length >= slots) break;
       const climbing = complete.has(give.rarity) ? climbWanted(p, catalog, owned, prices, give, requested) : [];
-      const wanted = climbing.length
-        ? climbing
-        : missing
-            .filter((m) => wantOk(p, give.rarity, m.rarity) && !requested.has(m.id))
-            .sort((a, b) =>
-              p.wantOrder === "closest"
-                ? rank(b.rarity) - rank(a.rarity) || a.name.localeCompare(b.name, "fr")
-                : rank(a.rarity) - rank(b.rarity) || a.name.localeCompare(b.name, "fr"),
-            )
-            .slice(0, p.maxWanted);
+      const wanted = climbing.length ? climbing : [];
+      if (!wanted.length) {
+        for (const card of missing) {
+          if (wanted.length >= p.maxWanted) break;
+          if (wantOk(p, give.rarity, card.rarity) && !requested.has(card.id)) wanted.push(card);
+        }
+      }
       if (wanted.length === 0) continue;
       wanted.forEach((w) => requested.add(w.id));
       result.push({

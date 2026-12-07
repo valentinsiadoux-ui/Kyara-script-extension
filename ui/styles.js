@@ -444,6 +444,7 @@ textarea:focus-visible { border-color: var(--acc); }
 .album-max-rarity { display: inline-flex; align-items: center; justify-content: center; margin-left: var(--kx-size-6); min-width: var(--kx-size-20); height: var(--kx-size-20); border: var(--kx-size-1) solid var(--rc); border-radius: var(--kx-size-5); font-weight: 700; color: var(--rc); }
 .album-card progress { width: 100%; height: var(--kx-size-8); align-self: center; accent-color: var(--acc); }
 .album-owned { justify-self: end; }
+.album-reward { grid-column: 1 / -1; color: var(--mut); }
 .album-cards { margin: 0; padding: var(--kx-size-4) var(--kx-size-12) var(--kx-size-10); list-style: none; }
 .album-cards li { display: flex; align-items: center; gap: var(--kx-size-6); padding: var(--kx-size-4) 0; font-size: var(--kx-size-12); }
 .album-cards small { margin-left: auto; color: var(--mut); }

@@ -105,9 +105,10 @@ refuse tes messages ou si le message dépasse 300 caractères.
 
 ### Collection
 
-**♻️ Recycler les doublons** — recycle les doublons dont la vente rapporterait moins que le recyclage (taxe et frais
-déduits), ou moins de « recyclage × N ». Hors épinglées, en vente ou en offre. Les cartes Épique ou plus rares sont
-décochées d'office : il faut les cocher exprès. Le recyclage est définitif.
+**♻️ Recycler les doublons** — propose les mêmes modes de prix que **Vendre mes doublons**. Recycle les doublons dont
+le prix de mise en vente rapporte strictement moins que le recyclage après 7 % de taxe. Pour une enchère,
+la comparaison utilise la mise de départ.
+Hors épinglées, en vente ou en offre. Le recyclage est définitif.
 
 ## Structure
 

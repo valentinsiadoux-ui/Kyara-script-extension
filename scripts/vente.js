@@ -88,6 +88,37 @@
     return { price, buyout, hours: Number(p.durationHours), notes };
   }
 
+  const loadBuyOrders = (ctx, id) => ctx.api(`/market/buy-orders?characterId=${id}`);
+
+  async function loadPricingInputs(ctx, p, x, recycle, learned, { allowFallback = true, includeOrders = true } = {}) {
+    const read = (path, fallback) => {
+      const request = ctx.api(path);
+      return allowFallback ? request.catch(() => fallback) : request;
+    };
+    const [bounds, listings, orders] = await Promise.all([
+      read(`/fair-play/bounds/${x.card.id}`, null),
+      p.position === "concurrentiel"
+        ? read(`/market/listings?characterId=${x.card.id}&type=fixed&sort=price_asc&page=1&pageSize=5`, null)
+        : null,
+      includeOrders && p.position !== "etude" && p.type === "fixed"
+        ? loadBuyOrders(ctx, x.card.id).catch((error) => {
+            if (!allowFallback) throw error;
+            return [];
+          })
+        : null,
+    ]);
+    const rivals = (listings?.items ?? []).filter((l) => !l.isMine && l.character?.id === x.card.id && l.status === "active");
+    const rarity = x.card.rarity;
+    return {
+      ...x,
+      recycle,
+      min: Math.max(recycle, bounds?.min ?? 0, p.minPriceOverride?.[rarity] ?? learned[rarity] ?? 0),
+      max: bounds?.max ?? null,
+      lowest: rivals[0]?.price ?? null,
+      bestOrder: orders?.[0]?.price ?? null,
+    };
+  }
+
   // Prix (et étude) d'une carte ; skip si elle ne doit pas partir.
   async function plan(ctx, p, demand, x) {
     if (p.position !== "etude") {
@@ -123,7 +154,7 @@
     "minPriceOverride",
   ];
 
-  K.register({
+  const definition = {
     id: "vente",
     name: "Vendre mes doublons",
     icon: "🏷️",
@@ -473,21 +504,7 @@
         if ((!etude && slots <= 0) || studied >= studyLimit) break;
         studied++;
         ctx.status(`Étude du marché : ${studied} — ${x.card.name}`);
-        const [bounds, listings, orders] = await Promise.all([
-          ctx.api(`/fair-play/bounds/${x.card.id}`).catch(() => null),
-          ctx.api(`/market/listings?characterId=${x.card.id}&type=fixed&sort=price_asc&page=1&pageSize=5`).catch(() => null),
-          ctx.api(`/market/buy-orders?characterId=${x.card.id}`).catch(() => []),
-        ]);
-        const rivals = (listings?.items ?? []).filter((l) => !l.isMine && l.character?.id === x.card.id && l.status === "active");
-        const r = x.card.rarity;
-        const y = {
-          ...x,
-          recycle: recycle(r),
-          min: Math.max(recycle(r), bounds?.min ?? 0, p.minPriceOverride?.[r] ?? learned[r] ?? 0),
-          max: bounds?.max ?? null,
-          lowest: rivals[0]?.price ?? null,
-          bestOrder: orders[0]?.price ?? null,
-        };
+        const y = await loadPricingInputs(ctx, p, x, recycle(x.card.rarity), learned);
         let pl;
         try {
           pl = await plan(ctx, p, demand, y);
@@ -695,5 +712,12 @@
       }
       ctx.status(`${done}/${total} annonce(s) publiée(s)${sold ? `, ${sold} vendue(s) tout de suite` : ""}.`);
     },
-  });
+  };
+  const pricingKeys = [
+    "position", "pctPerso", "undercut", "floorPercent", "strategy", "useBuyout", "type", "buyoutPercent",
+    "durationHours", "reference", "pctChere", "pctMarche", "pctAbordable", "pctLiquidation", "stayUnderRivals",
+    "undercutPct", "maxBuyoutPercent", "fastDurationHours", "demandPages", "listingPages", "minPriceOverride",
+  ];
+  K.salePricing = { params: definition.params.filter(({ key }) => pricingKeys.includes(key)), reference, priceFor, loadPricingInputs, loadBuyOrders };
+  K.register(definition);
 })();

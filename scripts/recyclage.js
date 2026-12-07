@@ -1,5 +1,5 @@
 /*
- * Recycle les doublons dont la valeur de vente est au plus 8 % au-dessus du recyclage.
+ * Recycle les doublons dont le prix de mise en vente, après 7 % de taxe, rapporte moins que le recyclage.
  *
  * API du site (Kyara Plus) :
  *   POST /me/collection/:id/recycle  { qty }
@@ -7,17 +7,20 @@
  */
 (() => {
   const K = globalThis.KyaraExt;
-  const { LABELS, fmt, netSale } = K;
-  
+  const { LABELS, fmt } = K;
+  const { params: pricingParams, reference, priceFor, loadPricingInputs, loadBuyOrders } = K.salePricing;
+  const M = K.marche;
+  const netAfterTax = (price) => (price * 93) / 100;
 
   K.register({
     id: "recyclage",
     name: "Recycler les doublons",
     icon: "♻️",
     category: "Collection",
-    short: "Valeur de vente ≤ recyclage + 8 %",
-    description: "Recycle les doublons dont la valeur de vente ne dépasse pas 108 % de la valeur de recyclage.",
+    short: "Net de vente après 7 % de taxe < recyclage",
+    description: "Recycle les doublons dont le prix de mise en vente, après 7 % de taxe, rapporte moins que le recyclage. Pour une enchère, le calcul utilise la mise de départ.",
     params: [
+      ...pricingParams,
       { key: "rarities", label: "Raretés", type: "raritySet", default: [...K.RARITIES] },
       { key: "keepCopies", label: "Exemplaires à toujours garder", type: "number", default: 1, min: 1, max: 50 },
       { key: "delayMs", label: "Pause entre deux cartes (ms)", type: "number", default: 800, min: 0, max: 60000, group: "advanced" },
@@ -29,16 +32,45 @@
       const [catalog, collection, busy, config] = await Promise.all([ctx.catalog(), ctx.api("/me/collection?lean=1"), ctx.busyCards(), ctx.config()]);
       const spares = K.spares(collection, catalog, { keepCopies: Math.max(1, p.keepCopies), rarities: p.rarities, busy: busy.ids });
       const prices = await ctx.loadPrices(spares.map((x) => x.card.id));
-      const rows = spares
-        .map((x) => {
-          const value = prices.get(x.card.id)?.value ?? null;
+      const candidates = spares
+        .map((x) => ({ ...x, market: prices.get(x.card.id), ref: reference(p, prices.get(x.card.id)) }))
+        .filter((x) => Number.isFinite(x.ref) && x.ref > 0);
+      const learned = M.learnedMins();
+      const study = p.position === "etude" && candidates.length > 0;
+      const demand = study ? await M.scanDemand(ctx, p, (await ctx.me()).id, prices) : null;
+      const studyParams = { ...p, minGain: -Infinity, minDemand: 0, netAboveRecycle: false };
+      const rows = [];
+      let failed = 0;
+      let checked = 0;
+      for (const batch of K.chunk(candidates, 4)) {
+        ctx.checkStopped();
+        ctx.status(`Calcul du prix de mise en vente : ${checked}/${candidates.length} cartes…`);
+        const results = await Promise.all(batch.map(async (x) => {
           const recycle = K.recycleOf(x.card.rarity, config);
-          return { ...x, value, recycle, net: value == null ? null : netSale(value) };
-        })
-        .filter((x) => Number.isFinite(x.value) && x.value > 0 && x.value * 100 <= x.recycle * 108)
-        .sort((a, b) => K.rank(b.card.rarity) - K.rank(a.card.rarity) || a.card.name.localeCompare(b.card.name, "fr"));
+          try {
+            const inputs = await loadPricingInputs(ctx, p, x, recycle, learned, { allowFallback: false, includeOrders: false });
+            let price = study ? (await M.study(ctx, studyParams, demand, inputs)).start : priceFor(p, inputs).price;
+            if (!Number.isFinite(price) || price <= 0 || netAfterTax(price) >= recycle) return;
+            // Un ordre d'achat peut uniquement relever le prix. Il suffit de le lire pour les candidats au recyclage.
+            if (!study && p.type === "fixed") {
+              const orders = await loadBuyOrders(ctx, x.card.id);
+              price = priceFor(p, { ...inputs, bestOrder: orders?.[0]?.price ?? null }).price;
+            }
+            const net = netAfterTax(price);
+            if (net < recycle) return { ...x, price, recycle, net };
+          } catch (e) {
+            if (e instanceof K.StoppedError) return;
+            failed++;
+          }
+        }));
+        ctx.checkStopped();
+        rows.push(...results.filter(Boolean));
+        checked += batch.length;
+      }
+      rows.sort((a, b) => K.rank(b.card.rarity) - K.rank(a.card.rarity) || a.card.name.localeCompare(b.card.name, "fr"));
       const gained = rows.reduce((s, r) => s + r.n * r.recycle, 0);
       const warnings = ["Le recyclage est définitif : les cartes recyclées sont détruites."];
+      if (failed) warnings.push(`${failed} carte(s) ignorée(s) : données de marché indisponibles.`);
 
       return {
         summary: rows.length
@@ -48,20 +80,20 @@
         columns: [
           { key: "card", label: "Carte" },
           { key: "n", label: "Exemplaires", align: "end", total: true },
-          { key: "value", label: "Valeur de vente", align: "end" },
-          { key: "net", label: "Net de vente", align: "end" },
+          { key: "price", label: study || p.type === "auction" ? "Mise de départ" : "Prix de mise en vente", align: "end" },
+          { key: "net", label: "Net de vente après taxe", align: "end" },
           { key: "gain", label: "Recyclage", align: "end", total: true },
         ],
         rows: rows.map((r) => ({
           id: r.card.id,
           rarity: r.card.rarity,
           selectable: true,
-          values: { n: r.n, value: r.value, net: r.net, gain: r.n * r.recycle },
+          values: { n: r.n, price: r.price, net: r.net, gain: r.n * r.recycle },
           cells: {
             card: `${r.card.name} (${LABELS[r.card.rarity] ?? r.card.rarity})`,
             n: r.n,
-            value: r.value == null ? "—" : fmt(r.value),
-            net: r.net == null ? "—" : fmt(r.net),
+            price: fmt(r.price),
+            net: fmt(r.net),
             gain: `${fmt(r.n * r.recycle)} (${r.recycle} × ${r.n})`,
           },
         })),
